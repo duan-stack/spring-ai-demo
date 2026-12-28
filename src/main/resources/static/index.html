@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Spring AI · 对话实验室</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f7f9f6; color: #162e26; font: 15px/1.65 system-ui, "Microsoft YaHei", sans-serif }
+    header, .row, .brand, button { display: flex; align-items: center; gap: 10px }
+    header, .row { justify-content: space-between }
+    header { height: 74px; margin: auto; padding: 0 5vw; border-bottom: 1px solid #dde6de }
+    .brand { font-size: 19px; letter-spacing: -.5px }
+    #model { color: #466759; font: 13px monospace; overflow-wrap: anywhere; text-align: right }
+    main { max-width: 780px; margin: clamp(42px, 10vh, 120px) auto; padding: 0 22px }
+    small { font: bold 12px monospace; color: #207552; letter-spacing: 2px }
+    h1 { margin: 6px 0 0; font-size: clamp(28px,5vw,40px); letter-spacing: -1px }
+    p, .row span { color: #607369; margin: 4px 0 24px }
+    form, article { background: white; border: 1px solid #d2ded4; border-radius: 18px; padding: 20px; box-shadow: 0 5px 22px #184c2908 }
+    form:focus-within { border-color: #28845d; box-shadow: 0 0 0 3px #23885e12 }
+    textarea { display: block; width: 100%; resize: vertical; min-height: 116px; font: inherit; font-size: 16px; color: inherit; border: 0; outline: 0 }
+    .row span { margin: 0; font-size: 12px }
+    button { border: 1px solid #dae2db; padding: 7px 14px; border-radius: 10px; font: inherit; font-size: 14px; color: #365344; cursor: pointer; background: transparent }
+    button:hover { background: #ebf2ec }
+    button[type=submit] { border: 0; background: #126948; color: white; padding: 10px 20px }
+    button[type=submit]:hover { background: #095539 }
+    button:disabled { opacity: .55; cursor: default }
+    nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 24px }
+    #notice { padding: 14px 18px; border-radius: 12px; background: #fff3d9; color: #815312; font-size: 14px }
+    article { margin: 20px 0 }
+    #answer { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px }
+    @media(max-width: 480px) { .hint { display:none } }
+  </style>
+</head>
+<body>
+<header>
+  <strong class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <rect width="32" height="32" rx="10" fill="#126948"/>
+    <path d="M7 17Q7 8 24 7Q25 24 14 24Q7 24 7 17Z" fill="#b5edaf"/>
+    <path d="M6 26L20 12" stroke="#126948" stroke-width="2" stroke-linecap="round"/></svg>Spring AI</strong>
+  <span id="model">读取模型配置…</span>
+</header>
+<main>
+  <small>CHAT PLAYGROUND</small>
+  <h1>对话实验室</h1>
+  <p>每次提问都是独立请求，不会携带历史记录；回复会逐段流式显示。</p>
+  <form>
+    <textarea required maxlength="4000" aria-label="问题" placeholder="输入问题，或从下方选一个示例…"></textarea>
+    <div class="row"><span><span class="hint">Ctrl / ⌘ + Enter 发送　·　</span><span id="count">0</span> / 4000</span>
+      <button type="submit" disabled>发送 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V2M2 8L8 2L14 8" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
+    </div>
+  </form>
+  <nav aria-label="示例问题">
+    <button data-prompt="用一个简单例子解释 Spring AI 的 ChatClient 如何调用大模型。">理解 ChatClient</button>
+    <button data-prompt="请用 Java 17 写一个统计单词出现次数的例子，并解释代码。">生成 Java 代码</button>
+    <button data-prompt="请为一款黑色防风连帽外套写三个简洁的德语商品标题，不要虚构其他商品属性。">撰写商品标题</button>
+  </nav>
+  <p role="alert" id="notice" hidden></p>
+  <article hidden aria-live="polite"><strong>模型回复</strong><div id="answer"></div></article>
+</main>
+<script>
+  const $ = selector => document.querySelector(selector);
+  const input = $('textarea'), submit = $('button[type=submit]'), notice = $('#notice');
+  const answer = $('#answer'), article = $('article');
+  let ready = false, busy = false;
+  function update() {
+    $('#count').textContent = input.value.length;
+    submit.disabled = busy || !ready || !input.value.trim();
+    input.readOnly = busy;
+    document.querySelectorAll('nav button').forEach(button => button.disabled = busy);
+  }
+  function warn(text) {
+    notice.textContent = text;
+    notice.hidden = false;
+  }
+  fetch('/api/model').then(response => response.json()).then(info => {
+    $('#model').textContent = info.model;
+    ready = info.configured;
+    if (!ready) warn('还未配置模型密钥。请在启动应用的终端设置 AI_API_KEY，重启服务后刷新本页。');
+    update();
+  }).catch(() => { $('#model').textContent = '未连接'; warn('无法读取模型配置，请检查本地服务。'); });
+  input.oninput = update;
+  input.onkeydown = event => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) $('form').requestSubmit();
+  };
+  document.querySelectorAll('nav button').forEach(button => button.onclick = () => {
+    input.value = button.dataset.prompt;
+    update();
+    input.focus();
+  });
+
+  // 解析一个 SSE 事件块（事件之间以空行分隔）。
+  function parseEvent(block) {
+    let name = 'message';
+    const data = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) name = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    }
+    return data.length ? {name, data: data.join('\n')} : null;
+  }
+
+  // 调用流式接口，每收到一段文本就回调 onDelta；error 事件或请求失败时抛出异常。
+  async function streamAnswer(message, onDelta) {
+    const response = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'Accept': 'text/event-stream'},
+      body: JSON.stringify({message})
+    });
+    if (!response.ok) {
+      let text = '请求失败，请重试。';
+      try { const data = await response.json(); if (data.error) text = data.error; } catch {}
+      throw new Error(text);
+    }
+    if (!response.body) throw new Error('当前浏览器不支持流式输出。');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '', finished = false;
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer = (buffer + decoder.decode(value, {stream: true})).replace(/\r\n/g, '\n');
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        const event = parseEvent(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        if (!event) continue;
+        let payload = {};
+        try { payload = JSON.parse(event.data); } catch {}
+        if (event.name === 'delta' && typeof payload.text === 'string') onDelta(payload.text);
+        else if (event.name === 'done') finished = true;
+        else if (event.name === 'error') {
+          await reader.cancel();
+          throw new Error(typeof payload.error === 'string' ? payload.error : '调用模型失败，请检查服务地址、模型名称、密钥和网络。');
+        }
+      }
+    }
+    if (!finished) throw new Error('连接已中断，回复可能不完整，请重试。');
+  }
+
+  $('form').onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    busy = true;
+    update();
+    notice.hidden = true;
+    article.hidden = false;
+    answer.textContent = '正在生成回复…';
+    let started = false;
+    try {
+      await streamAnswer(input.value, text => {
+        if (!started) { answer.textContent = ''; started = true; }
+        answer.textContent += text;
+      });
+      if (!started) throw new Error('模型未返回文本，请换个问题重试。');
+    } catch (error) {
+      if (!started) article.hidden = true;
+      warn(error.message || '请求失败，请重试。');
+    } finally {
+      busy = false;
+      update();
+    }
+  };
+</script>
+</body>
+</html>
